@@ -101,4 +101,39 @@ void Visualizer::drawText(sf::RenderWindow& window, const std::string& utf8, flo
     window.draw(text);
 }
 
+float Visualizer::textWidth(const std::string& utf8, unsigned size) const {
+    if (!fontLoaded_) {
+        std::size_t chars = 0;
+        for (unsigned char c : utf8) {
+            if ((c & 0xC0) != 0x80) {
+                ++chars;
+            }
+        }
+        return 0.6f * static_cast<float>(size) * static_cast<float>(chars);
+    }
+    return sfcompat::textWidth(font_, utf8, size);
+}
+
+void Visualizer::drawButton(sf::RenderWindow& window, const Region& rect,
+                            const std::string& label, bool hovered, bool selected,
+                            bool enabled, unsigned fontSize) const {
+    sf::Color fill;
+    if (!enabled) {
+        fill = sf::Color(45, 46, 54);
+    } else if (selected) {
+        fill = hovered ? sf::Color(95, 145, 225) : sf::Color(70, 120, 200);
+    } else {
+        fill = hovered ? sf::Color(88, 92, 110) : sf::Color(62, 65, 78);
+    }
+
+    sf::RectangleShape box(sf::Vector2f(rect.width, rect.height));
+    box.setPosition(sf::Vector2f(rect.x, rect.y));
+    box.setFillColor(fill);
+    window.draw(box);
+
+    const float w = textWidth(label, fontSize);
+    drawText(window, label, rect.x + (rect.width - w) / 2.0f, rect.y + 4.0f, fontSize,
+             enabled ? sf::Color::White : sf::Color(120, 120, 130));
+}
+
 }  // namespace sortviz

@@ -28,6 +28,15 @@ inline sf::Text makeText(const sf::Font& font, const std::string& text, unsigned
 #endif
 }
 
+inline float textWidth(const sf::Font& font, const std::string& text, unsigned size) {
+    const sf::Text t = makeText(font, text, size);
+#if SFML_VERSION_MAJOR >= 3
+    return t.getLocalBounds().size.x;
+#else
+    return t.getLocalBounds().width;
+#endif
+}
+
 inline void createWindow(sf::RenderWindow& window, unsigned width, unsigned height,
                          const std::string& title) {
 #if SFML_VERSION_MAJOR >= 3
@@ -38,12 +47,15 @@ inline void createWindow(sf::RenderWindow& window, unsigned width, unsigned heig
     window.setFramerateLimit(60);
 }
 
+
 enum class Key { Space, Left, Right, Up, Down, R, N, Num1, Num2, Num3, Escape, Other };
 
 struct AppEvent {
-    enum class Type { Closed, KeyPressed };
+    enum class Type { Closed, KeyPressed, MouseClicked };
     Type type = Type::Closed;
     Key key = Key::Other;
+    int x = 0;
+    int y = 0;
 };
 
 inline Key mapKey(sf::Keyboard::Key code) {
@@ -69,13 +81,20 @@ inline bool pollEvent(sf::RenderWindow& window, AppEvent& out) {
     while (const std::optional<sf::Event> event = window.pollEvent()) {
         if (event->is<sf::Event::Closed>()) {
             out.type = AppEvent::Type::Closed;
-            out.key = Key::Other;
             return true;
         }
         if (const auto* pressed = event->getIf<sf::Event::KeyPressed>()) {
             out.type = AppEvent::Type::KeyPressed;
             out.key = mapKey(pressed->code);
             return true;
+        }
+        if (const auto* click = event->getIf<sf::Event::MouseButtonPressed>()) {
+            if (click->button == sf::Mouse::Button::Left) {
+                out.type = AppEvent::Type::MouseClicked;
+                out.x = click->position.x;
+                out.y = click->position.y;
+                return true;
+            }
         }
     }
     return false;
@@ -84,12 +103,18 @@ inline bool pollEvent(sf::RenderWindow& window, AppEvent& out) {
     while (window.pollEvent(event)) {
         if (event.type == sf::Event::Closed) {
             out.type = AppEvent::Type::Closed;
-            out.key = Key::Other;
             return true;
         }
         if (event.type == sf::Event::KeyPressed) {
             out.type = AppEvent::Type::KeyPressed;
             out.key = mapKey(event.key.code);
+            return true;
+        }
+        if (event.type == sf::Event::MouseButtonPressed &&
+            event.mouseButton.button == sf::Mouse::Button::Left) {
+            out.type = AppEvent::Type::MouseClicked;
+            out.x = event.mouseButton.x;
+            out.y = event.mouseButton.y;
             return true;
         }
     }

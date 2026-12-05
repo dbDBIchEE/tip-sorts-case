@@ -55,7 +55,7 @@ target_link_libraries(sortviz_gui PUBLIC sortviz_core ${SORTVIZ_SFML_LIBS})
 
 add_executable(sortviz src/main.cpp)
 target_link_libraries(sortviz PRIVATE sortviz_gui)
-target_compile_definitions(sortviz PRIVATE
+target_compile_definitions(sortviz_gui PRIVATE
     SORTVIZ_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 
 # Копируем ресурсы (шрифт) рядом с исполняемым файлом

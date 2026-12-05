@@ -22,6 +22,11 @@ public:
     bool loadFont(const std::vector<std::string>& candidates);
     bool hasFont() const;
 
+    float textWidth(const std::string& utf8, unsigned size) const;
+    
+    void drawButton(sf::RenderWindow& window, const Region& rect, const std::string& label,
+                    bool hovered, bool selected, bool enabled, unsigned fontSize) const;
+
     void draw(sf::RenderWindow& window, const ArrayModel& model, const Step* highlight,
               const Region& region) const;
 
