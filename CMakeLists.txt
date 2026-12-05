@@ -9,7 +9,25 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-set(SORTVIZ_SOURCES
+if(MSVC)
+    add_compile_options(/W4 /utf-8)
+else()
+    add_compile_options(-Wall -Wextra)
+endif()
+
+
+
+find_package(SFML 3 COMPONENTS Graphics Window System CONFIG QUIET)
+if(SFML_FOUND)
+    set(SORTVIZ_SFML_LIBS SFML::Graphics SFML::Window SFML::System)
+else()
+    find_package(SFML 2.5 COMPONENTS graphics window system REQUIRED)
+    set(SORTVIZ_SFML_LIBS sfml-graphics sfml-window sfml-system)
+endif()
+
+
+
+set(SORTVIZ_CORE_SOURCES
     src/Step.cpp
     src/StepLog.cpp
     src/Sorter.cpp
@@ -20,23 +38,32 @@ set(SORTVIZ_SOURCES
     src/ArrayModel.cpp
     src/Statistics.cpp
     src/PlaybackController.cpp
+)
+
+
+
+set(SORTVIZ_GUI_SOURCES
     src/Visualizer.cpp
     src/Controller.cpp
 )
 
-add_library(sortviz_core STATIC ${SORTVIZ_SOURCES})
+add_library(sortviz_core STATIC ${SORTVIZ_CORE_SOURCES})
 target_include_directories(sortviz_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
-add_executable(sortviz src/main.cpp)
-target_link_libraries(sortviz PRIVATE sortviz_core)
+add_library(sortviz_gui STATIC ${SORTVIZ_GUI_SOURCES})
+target_link_libraries(sortviz_gui PUBLIC sortviz_core ${SORTVIZ_SFML_LIBS})
 
-if(MSVC)
-    target_compile_options(sortviz_core PRIVATE /W4)
-    target_compile_options(sortviz PRIVATE /W4)
-else()
-    target_compile_options(sortviz_core PRIVATE -Wall -Wextra)
-    target_compile_options(sortviz PRIVATE -Wall -Wextra)
-endif()
+add_executable(sortviz src/main.cpp)
+target_link_libraries(sortviz PRIVATE sortviz_gui)
+target_compile_definitions(sortviz PRIVATE
+    SORTVIZ_ASSETS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+
+# Копируем ресурсы (шрифт) рядом с исполняемым файлом
+add_custom_command(TARGET sortviz POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets $<TARGET_FILE_DIR:sortviz>/assets)
+
+
 
 enable_testing()
 

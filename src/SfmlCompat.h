@@ -1,0 +1,100 @@
+#pragma once
+
+#include <SFML/Config.hpp>
+#include <SFML/Graphics.hpp>
+
+#include <optional>
+#include <string>
+
+namespace sortviz::sfcompat {
+
+inline sf::String utf8(const std::string& s) {
+    return sf::String::fromUtf8(s.begin(), s.end());
+}
+
+inline bool loadFont(sf::Font& font, const std::string& path) {
+#if SFML_VERSION_MAJOR >= 3
+    return font.openFromFile(path);
+#else
+    return font.loadFromFile(path);
+#endif
+}
+
+inline sf::Text makeText(const sf::Font& font, const std::string& text, unsigned size) {
+#if SFML_VERSION_MAJOR >= 3
+    return sf::Text(font, utf8(text), size);
+#else
+    return sf::Text(utf8(text), font, size);
+#endif
+}
+
+inline void createWindow(sf::RenderWindow& window, unsigned width, unsigned height,
+                         const std::string& title) {
+#if SFML_VERSION_MAJOR >= 3
+    window.create(sf::VideoMode({width, height}), utf8(title));
+#else
+    window.create(sf::VideoMode(width, height), utf8(title));
+#endif
+    window.setFramerateLimit(60);
+}
+
+enum class Key { Space, Left, Right, Up, Down, R, N, Num1, Num2, Num3, Escape, Other };
+
+struct AppEvent {
+    enum class Type { Closed, KeyPressed };
+    Type type = Type::Closed;
+    Key key = Key::Other;
+};
+
+inline Key mapKey(sf::Keyboard::Key code) {
+    using K = sf::Keyboard::Key;
+    switch (code) {
+        case K::Space:  return Key::Space;
+        case K::Left:   return Key::Left;
+        case K::Right:  return Key::Right;
+        case K::Up:     return Key::Up;
+        case K::Down:   return Key::Down;
+        case K::R:      return Key::R;
+        case K::N:      return Key::N;
+        case K::Num1:   return Key::Num1;
+        case K::Num2:   return Key::Num2;
+        case K::Num3:   return Key::Num3;
+        case K::Escape: return Key::Escape;
+        default:        return Key::Other;
+    }
+}
+
+inline bool pollEvent(sf::RenderWindow& window, AppEvent& out) {
+#if SFML_VERSION_MAJOR >= 3
+    while (const std::optional<sf::Event> event = window.pollEvent()) {
+        if (event->is<sf::Event::Closed>()) {
+            out.type = AppEvent::Type::Closed;
+            out.key = Key::Other;
+            return true;
+        }
+        if (const auto* pressed = event->getIf<sf::Event::KeyPressed>()) {
+            out.type = AppEvent::Type::KeyPressed;
+            out.key = mapKey(pressed->code);
+            return true;
+        }
+    }
+    return false;
+#else
+    sf::Event event;
+    while (window.pollEvent(event)) {
+        if (event.type == sf::Event::Closed) {
+            out.type = AppEvent::Type::Closed;
+            out.key = Key::Other;
+            return true;
+        }
+        if (event.type == sf::Event::KeyPressed) {
+            out.type = AppEvent::Type::KeyPressed;
+            out.key = mapKey(event.key.code);
+            return true;
+        }
+    }
+    return false;
+#endif
+}
+
+}  // namespace sortviz::sfcompat
