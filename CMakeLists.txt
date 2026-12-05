@@ -43,3 +43,7 @@ enable_testing()
 add_executable(test_data tests/test_data.cpp)
 target_link_libraries(test_data PRIVATE sortviz_core)
 add_test(NAME data COMMAND test_data)
+
+add_executable(test_sorters tests/test_sorters.cpp)
+target_link_libraries(test_sorters PRIVATE sortviz_core)
+add_test(NAME sorters COMMAND test_sorters)
