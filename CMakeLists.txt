@@ -47,3 +47,7 @@ add_test(NAME data COMMAND test_data)
 add_executable(test_sorters tests/test_sorters.cpp)
 target_link_libraries(test_sorters PRIVATE sortviz_core)
 add_test(NAME sorters COMMAND test_sorters)
+
+add_executable(test_playback tests/test_playback.cpp)
+target_link_libraries(test_playback PRIVATE sortviz_core)
+add_test(NAME playback COMMAND test_playback)
