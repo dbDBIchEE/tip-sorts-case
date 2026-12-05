@@ -26,6 +26,8 @@ public:
     
     void drawButton(sf::RenderWindow& window, const Region& rect, const std::string& label,
                     bool hovered, bool selected, bool enabled, unsigned fontSize) const;
+    
+    void drawBox(sf::RenderWindow& window, const Region& rect, sf::Color fill) const;
 
     void draw(sf::RenderWindow& window, const ArrayModel& model, const Step* highlight,
               const Region& region) const;

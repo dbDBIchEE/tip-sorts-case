@@ -1,5 +1,6 @@
 #pragma once
 
+
 #include <SFML/Config.hpp>
 #include <SFML/Graphics.hpp>
 
@@ -47,13 +48,19 @@ inline void createWindow(sf::RenderWindow& window, unsigned width, unsigned heig
     window.setFramerateLimit(60);
 }
 
+inline std::string clipboardText() {
+    return sf::Clipboard::getString().toAnsiString();
+}
 
-enum class Key { Space, Left, Right, Up, Down, R, N, Num1, Num2, Num3, Escape, Other };
+
+enum class Key { Space, Left, Right, Up, Down, R, N, V, Num1, Num2, Num3, Escape, Other };
 
 struct AppEvent {
-    enum class Type { Closed, KeyPressed, MouseClicked };
+    enum class Type { Closed, KeyPressed, MouseClicked, TextEntered };
     Type type = Type::Closed;
     Key key = Key::Other;
+    bool ctrl = false;
+    unsigned text = 0;
     int x = 0;
     int y = 0;
 };
@@ -68,6 +75,7 @@ inline Key mapKey(sf::Keyboard::Key code) {
         case K::Down:   return Key::Down;
         case K::R:      return Key::R;
         case K::N:      return Key::N;
+        case K::V:      return Key::V;
         case K::Num1:   return Key::Num1;
         case K::Num2:   return Key::Num2;
         case K::Num3:   return Key::Num3;
@@ -77,6 +85,7 @@ inline Key mapKey(sf::Keyboard::Key code) {
 }
 
 inline bool pollEvent(sf::RenderWindow& window, AppEvent& out) {
+    out = AppEvent{};
 #if SFML_VERSION_MAJOR >= 3
     while (const std::optional<sf::Event> event = window.pollEvent()) {
         if (event->is<sf::Event::Closed>()) {
@@ -86,6 +95,12 @@ inline bool pollEvent(sf::RenderWindow& window, AppEvent& out) {
         if (const auto* pressed = event->getIf<sf::Event::KeyPressed>()) {
             out.type = AppEvent::Type::KeyPressed;
             out.key = mapKey(pressed->code);
+            out.ctrl = pressed->control;
+            return true;
+        }
+        if (const auto* typed = event->getIf<sf::Event::TextEntered>()) {
+            out.type = AppEvent::Type::TextEntered;
+            out.text = static_cast<unsigned>(typed->unicode);
             return true;
         }
         if (const auto* click = event->getIf<sf::Event::MouseButtonPressed>()) {
@@ -108,6 +123,12 @@ inline bool pollEvent(sf::RenderWindow& window, AppEvent& out) {
         if (event.type == sf::Event::KeyPressed) {
             out.type = AppEvent::Type::KeyPressed;
             out.key = mapKey(event.key.code);
+            out.ctrl = event.key.control;
+            return true;
+        }
+        if (event.type == sf::Event::TextEntered) {
+            out.type = AppEvent::Type::TextEntered;
+            out.text = static_cast<unsigned>(event.text.unicode);
             return true;
         }
         if (event.type == sf::Event::MouseButtonPressed &&

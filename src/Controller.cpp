@@ -27,8 +27,12 @@ constexpr float kRowA = 12.0f;
 constexpr float kRowB = 52.0f;
 constexpr float kRowC = 92.0f;
 constexpr std::size_t kSizeStep = 5;
+constexpr std::size_t kMaxInputChars = 2000;
 
 const Region kBarsRegion{kMargin, 140.0f, kWindowWidth - 2.0f * kMargin, 380.0f};
+const Region kPanelRegion{kMargin, 150.0f, kWindowWidth - 2.0f * kMargin, 190.0f};
+const Region kFieldRegion{kMargin + 16.0f, 200.0f, kWindowWidth - 2.0f * kMargin - 32.0f, 36.0f};
+constexpr float kPanelButtonsY = 272.0f;
 
 bool contains(const Region& r, int px, int py) {
     const float x = static_cast<float>(px);
@@ -52,6 +56,20 @@ std::string formatMs(double ms) {
     return out.str();
 }
 
+std::string sanitize(const std::string& s) {
+    std::string out;
+    for (unsigned char c : s) {
+        if (c >= 32 && c < 127) {
+            out.push_back(static_cast<char>(c));
+        } else if (c == '\n' || c == '\r' || c == '\t') {
+            out.push_back(' ');
+        } else {
+            out.push_back('?');
+        }
+    }
+    return out;
+}
+
 }  // namespace
 
 Controller::Controller() : generator_(std::random_device{}()) {
@@ -70,6 +88,7 @@ Controller::Controller() : generator_(std::random_device{}()) {
     layoutButtons();
     newArray();
 }
+
 
 
 void Controller::selectAlgorithm(std::size_t index) {
@@ -94,6 +113,7 @@ void Controller::changeArraySize(int direction) {
 }
 
 void Controller::newArray() {
+    customArray_ = false;
     original_ = generator_.generate(arraySize_, arrayType_);
     rebuild();
 }
@@ -117,6 +137,33 @@ void Controller::changeSpeed(int direction) {
     const int delta = direction > 0 ? (speed < 10 ? 1 : 5) : (speed <= 10 ? 1 : 5);
     playback_->setSpeed(speed + direction * delta);
 }
+
+void Controller::openInput() {
+    playback_->pause();
+    inputMode_ = true;
+    inputText_.clear();
+    inputError_.clear();
+}
+
+void Controller::applyInput() {
+    const ArrayGenerator::ParseResult parsed = ArrayGenerator::parse(inputText_);
+    if (!parsed.ok) {
+        inputError_ = parsed.error;
+        return;
+    }
+    original_ = parsed.values;
+    arraySize_ = parsed.values.size();
+    customArray_ = true;
+    inputMode_ = false;
+    inputError_.clear();
+    rebuild();
+}
+
+void Controller::cancelInput() {
+    inputMode_ = false;
+    inputError_.clear();
+}
+
 
 
 void Controller::rebuild() {
@@ -143,8 +190,10 @@ void Controller::rebuild() {
 
 void Controller::layoutButtons() {
     buttons_.clear();
+    inputButtons_.clear();
     labels_.clear();
 
+    std::vector<Button>* target = &buttons_;
     float x = kMargin;
     auto addLabel = [&](float y, const std::string& text) {
         labels_.push_back(Label{x, y + 6.0f, text});
@@ -154,7 +203,7 @@ void Controller::layoutButtons() {
                          const std::string& widthSample = std::string()) {
         const std::string& sample = widthSample.empty() ? label : widthSample;
         const float w = visualizer_.textWidth(sample, kFontSize) + 2.0f * kButtonPadding;
-        buttons_.push_back(Button{Region{x, y, w, kButtonHeight}, label, action, arg});
+        target->push_back(Button{Region{x, y, w, kButtonHeight}, label, action, arg});
         x += w + kGap;
     };
 
@@ -184,17 +233,25 @@ void Controller::layoutButtons() {
     addButton(kRowC, "Шаг вперёд", Action::StepForward, 0);
     addButton(kRowC, "Сброс", Action::Reset, 0);
     addButton(kRowC, "Новый массив", Action::NewArray, 0);
+    addButton(kRowC, "Свой массив", Action::OpenInput, 0);
     x += 12.0f;
     addLabel(kRowC, "Скорость:");
     addButton(kRowC, "-", Action::SpeedDown, 0);
     speedTextX_ = x;
     x += 96.0f;
     addButton(kRowC, "+", Action::SpeedUp, 0);
+
+    // Кнопки панели ввода
+    target = &inputButtons_;
+    x = kPanelRegion.x + 16.0f;
+    addButton(kPanelButtonsY, "Применить", Action::ApplyInput, 0);
+    addButton(kPanelButtonsY, "Отмена", Action::CancelInput, 0);
 }
 
 void Controller::onClick(int x, int y) {
-    for (const Button& b : buttons_) {
-        if (isEnabled(b) && contains(b.rect, x, y)) {
+    const std::vector<Button>& list = inputMode_ ? inputButtons_ : buttons_;
+    for (const Button& b : list) {
+        if ((inputMode_ || isEnabled(b)) && contains(b.rect, x, y)) {
             execute(b);
             return;
         }
@@ -212,15 +269,19 @@ void Controller::execute(const Button& button) {
         case Action::StepForward:     stepForward(); break;
         case Action::Reset:           reset(); break;
         case Action::NewArray:        newArray(); break;
+        case Action::OpenInput:       openInput(); break;
         case Action::SpeedDown:       changeSpeed(-1); break;
         case Action::SpeedUp:         changeSpeed(+1); break;
+        case Action::ApplyInput:      applyInput(); break;
+        case Action::CancelInput:     cancelInput(); break;
     }
 }
 
 bool Controller::isSelected(const Button& button) const {
     switch (button.action) {
         case Action::SelectAlgorithm: return button.arg == static_cast<int>(algorithm_);
-        case Action::SetType:         return button.arg == static_cast<int>(arrayType_);
+        case Action::SetType:
+            return !customArray_ && button.arg == static_cast<int>(arrayType_);
         default:                      return false;
     }
 }
@@ -267,6 +328,34 @@ std::vector<std::string> Controller::wrap(const std::string& text, float maxWidt
     return lines;
 }
 
+void Controller::handleText(unsigned code) {
+    if (!inputMode_) {
+        return;
+    }
+    if (code == 8 || code == 127) {
+        if (!inputText_.empty()) {
+            inputText_.pop_back();
+        }
+        inputError_.clear();
+    } else if (code == 13 || code == 10) {
+        applyInput();
+    } else if (code >= 32 && code < 127 && inputText_.size() < kMaxInputChars) {
+        inputText_.push_back(static_cast<char>(code));
+        inputError_.clear();
+    }
+}
+
+void Controller::pasteText() {
+    if (!inputMode_) {
+        return;
+    }
+    inputText_ += sanitize(sfcompat::clipboardText());
+    if (inputText_.size() > kMaxInputChars) {
+        inputText_.resize(kMaxInputChars);
+    }
+    inputError_.clear();
+}
+
 
 int Controller::run() {
     sf::RenderWindow window;
@@ -288,7 +377,18 @@ int Controller::run() {
                 case sfcompat::AppEvent::Type::MouseClicked:
                     onClick(event.x, event.y);
                     break;
+                case sfcompat::AppEvent::Type::TextEntered:
+                    handleText(event.text);
+                    break;
                 case sfcompat::AppEvent::Type::KeyPressed:
+                    if (inputMode_) {
+                        if (event.key == sfcompat::Key::Escape) {
+                            cancelInput();
+                        } else if (event.key == sfcompat::Key::V && event.ctrl) {
+                            pasteText();
+                        }
+                        break;
+                    }
                     switch (event.key) {
                         case sfcompat::Key::Space:  startPause(); break;
                         case sfcompat::Key::Right:  stepForward(); break;
@@ -301,6 +401,7 @@ int Controller::run() {
                         case sfcompat::Key::Num2:   selectAlgorithm(1); break;
                         case sfcompat::Key::Num3:   selectAlgorithm(2); break;
                         case sfcompat::Key::Escape: window.close(); break;
+                        case sfcompat::Key::V:      break;
                         case sfcompat::Key::Other:  break;
                     }
                     break;
@@ -308,6 +409,7 @@ int Controller::run() {
         }
 
         const double dt = clock.restart().asSeconds();
+        uiTime_ += dt;
         fpsTimer += dt;
         ++frames;
         if (fpsTimer >= 0.5) {
@@ -334,7 +436,7 @@ void Controller::render(sf::RenderWindow& window, int fps) {
 
     const sf::Vector2i mouse = sf::Mouse::getPosition(window);
     for (const Button& b : buttons_) {
-        const bool enabled = isEnabled(b);
+        const bool enabled = !inputMode_ && isEnabled(b);
         const bool hovered = enabled && contains(b.rect, mouse.x, mouse.y);
         visualizer_.drawButton(window, b.rect, labelFor(b), hovered, isSelected(b), enabled,
                                kFontSize);
@@ -348,7 +450,6 @@ void Controller::render(sf::RenderWindow& window, int fps) {
 
     visualizer_.draw(window, model_, pb.lastStep(), kBarsRegion);
 
-    // Нижняя панель: описание, сложность, статистика
     float y = 534.0f;
     visualizer_.drawText(window, sorters_[algorithm_]->name(), kMargin, y, 17,
                          sf::Color(120, 170, 240));
@@ -383,6 +484,37 @@ void Controller::render(sf::RenderWindow& window, int fps) {
                          "Пробел — старт/пауза   ←/→ — шаг   ↑/↓ — скорость   R — сброс   "
                          "N — новый массив   1/2/3 — алгоритм   Esc — выход",
                          kMargin, 686.0f, 13, sf::Color(130, 130, 140));
+
+    if (inputMode_) {
+        visualizer_.drawBox(window, kPanelRegion, sf::Color(40, 42, 56));
+        visualizer_.drawText(
+            window,
+            "Ввод массива: от 5 до 200 целых чисел от 1 до 1000 через пробел или запятую",
+            kPanelRegion.x + 16.0f, kPanelRegion.y + 12.0f, 16);
+
+        visualizer_.drawBox(window, kFieldRegion, sf::Color(20, 20, 26));
+        std::string shown = inputText_;
+        if (shown.size() > 100) {
+            shown = "…" + shown.substr(shown.size() - 100);
+        }
+        const bool caret = (static_cast<int>(uiTime_ * 2.0) % 2) == 0;
+        visualizer_.drawText(window, shown + (caret ? "|" : ""), kFieldRegion.x + 8.0f,
+                             kFieldRegion.y + 8.0f, kFontSize);
+
+        if (!inputError_.empty()) {
+            visualizer_.drawText(window, inputError_, kFieldRegion.x, kFieldRegion.y + 46.0f,
+                                 kFontSize, sf::Color(240, 100, 100));
+        }
+
+        for (const Button& b : inputButtons_) {
+            const bool hovered = contains(b.rect, mouse.x, mouse.y);
+            visualizer_.drawButton(window, b.rect, b.label, hovered, false, true, kFontSize);
+        }
+        visualizer_.drawText(window,
+                             "Enter — применить, Esc — отмена, Ctrl+V — вставить из буфера обмена",
+                             kPanelRegion.x + 16.0f, kPanelRegion.y + 160.0f, 13,
+                             sf::Color(130, 130, 140));
+    }
 
     window.display();
 }

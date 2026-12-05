@@ -136,4 +136,11 @@ void Visualizer::drawButton(sf::RenderWindow& window, const Region& rect,
              enabled ? sf::Color::White : sf::Color(120, 120, 130));
 }
 
+void Visualizer::drawBox(sf::RenderWindow& window, const Region& rect, sf::Color fill) const {
+    sf::RectangleShape box(sf::Vector2f(rect.width, rect.height));
+    box.setPosition(sf::Vector2f(rect.x, rect.y));
+    box.setFillColor(fill);
+    window.draw(box);
+}
+
 }  // namespace sortviz

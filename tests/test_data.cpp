@@ -1,6 +1,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <vector>
+#include <string>
 
 #include "sortviz/ArrayGenerator.h"
 #include "sortviz/ArrayModel.h"
@@ -85,10 +86,45 @@ static void testResetAndBounds() {
     CHECK(thrown);
 }
 
+static std::string numbers(std::size_t n) {
+    std::string s;
+    for (std::size_t k = 0; k < n; ++k) {
+        s += std::to_string(k % 200 + 1);
+        s += (k % 2 ? "," : " ");
+    }
+    return s;
+}
+
+static void testParse() {
+    using G = ArrayGenerator;
+
+    G::ParseResult r = G::parse("5 3 8 1 9");
+    CHECK(r.ok);
+    CHECK((r.values == std::vector<int>{5, 3, 8, 1, 9}));
+
+    r = G::parse("5,3, 8 ,1  9");
+    CHECK(r.ok);
+    CHECK(r.values.size() == 5);
+
+    CHECK(G::parse(numbers(200)).ok);
+
+    // Ошибки: результат не ok и есть сообщение
+    const char* bad[] = {"", "   ", "5 3 8 1", "5 3 x 1 9", "5 3 0 1 9", "5 3 1001 1 9",
+                         "5 3 -4 1 9", "1.5 2 3 4 5", "5 3 99999999999 1 9"};
+    for (const char* text : bad) {
+        const G::ParseResult e = G::parse(text);
+        CHECK(!e.ok);
+        CHECK(!e.error.empty());
+        CHECK(e.values.empty());
+    }
+    CHECK(!G::parse(numbers(201)).ok);
+}
+
 int main() {
     testGenerator();
     testApplyUndo();
     testResetAndBounds();
+    testParse();
     if (failures == 0) {
         std::cout << "test_data: OK\n";
         return 0;

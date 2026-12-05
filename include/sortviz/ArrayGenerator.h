@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <random>
+#include <string>
 #include <vector>
 
 namespace sortviz {
@@ -15,9 +16,21 @@ public:
     static constexpr int kMinValue = 10;
     static constexpr int kMaxValue = 500;
 
+    // Допустимые значения при ручном вводе.
+    static constexpr int kMinInputValue = 1;
+    static constexpr int kMaxInputValue = 1000;
+
+    struct ParseResult {
+        bool ok = false;
+        std::vector<int> values;
+        std::string error;
+    };
+
     explicit ArrayGenerator(unsigned seed = std::random_device{}());
 
     std::vector<int> generate(std::size_t size, ArrayType type);
+
+    static ParseResult parse(const std::string& text);
 
 private:
     std::mt19937 rng_;
