@@ -37,3 +37,9 @@ else()
     target_compile_options(sortviz_core PRIVATE -Wall -Wextra)
     target_compile_options(sortviz PRIVATE -Wall -Wextra)
 endif()
+
+enable_testing()
+
+add_executable(test_data tests/test_data.cpp)
+target_link_libraries(test_data PRIVATE sortviz_core)
+add_test(NAME data COMMAND test_data)
