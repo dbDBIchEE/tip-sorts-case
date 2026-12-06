@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <iomanip>
 #include <iostream>
 #include <random>
@@ -26,13 +27,18 @@ constexpr float kGap = 8.0f;
 constexpr float kRowA = 12.0f;
 constexpr float kRowB = 52.0f;
 constexpr float kRowC = 92.0f;
+constexpr float kRowD = 132.0f;
 constexpr std::size_t kSizeStep = 5;
 constexpr std::size_t kMaxInputChars = 2000;
 
-const Region kBarsRegion{kMargin, 140.0f, kWindowWidth - 2.0f * kMargin, 380.0f};
-const Region kPanelRegion{kMargin, 150.0f, kWindowWidth - 2.0f * kMargin, 190.0f};
-const Region kFieldRegion{kMargin + 16.0f, 200.0f, kWindowWidth - 2.0f * kMargin - 32.0f, 36.0f};
-constexpr float kPanelButtonsY = 272.0f;
+constexpr float kLaneWidth = (kWindowWidth - 3.0f * kMargin) / 2.0f;
+const Region kSingleBars{kMargin, 140.0f, kWindowWidth - 2.0f * kMargin, 380.0f};
+const Region kLeftBars{kMargin, 176.0f, kLaneWidth, 344.0f};
+const Region kRightBars{2.0f * kMargin + kLaneWidth, 176.0f, kLaneWidth, 344.0f};
+
+const Region kPanelRegion{kMargin, 180.0f, kWindowWidth - 2.0f * kMargin, 190.0f};
+const Region kFieldRegion{kMargin + 16.0f, 230.0f, kWindowWidth - 2.0f * kMargin - 32.0f, 36.0f};
+constexpr float kPanelButtonsY = 302.0f;
 
 bool contains(const Region& r, int px, int py) {
     const float x = static_cast<float>(px);
@@ -54,6 +60,13 @@ std::string formatMs(double ms) {
     std::ostringstream out;
     out << std::fixed << std::setprecision(3) << ms;
     return out.str();
+}
+
+int compareValues(double a, double b, double eps) {
+    if (std::fabs(a - b) < eps) {
+        return 0;
+    }
+    return a < b ? -1 : 1;
 }
 
 std::string sanitize(const std::string& s) {
@@ -85,8 +98,40 @@ Controller::Controller() : generator_(std::random_device{}()) {
     sorters_.push_back(std::make_unique<QuickSorter>());
     sorters_.push_back(std::make_unique<MergeSorter>());
 
+    lanes_[0].algorithm = 0;
+    lanes_[1].algorithm = 1;
+
     layoutButtons();
     newArray();
+}
+
+
+
+std::size_t Controller::laneCount() const { return compareMode_ ? 2 : 1; }
+
+Region Controller::barsRegion(std::size_t lane) const {
+    if (!compareMode_) {
+        return kSingleBars;
+    }
+    return lane == 0 ? kLeftBars : kRightBars;
+}
+
+bool Controller::anyLaneIn(PlaybackState state) const {
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        if (lanes_[i].playback->state() == state) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Controller::allLanesIn(PlaybackState state) const {
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        if (lanes_[i].playback->state() != state) {
+            return false;
+        }
+    }
+    return true;
 }
 
 
@@ -95,7 +140,23 @@ void Controller::selectAlgorithm(std::size_t index) {
     if (index >= sorters_.size()) {
         return;
     }
-    algorithm_ = index;
+    lanes_[0].algorithm = index;
+    rebuild();
+}
+
+void Controller::selectRightAlgorithm(std::size_t index) {
+    if (index >= sorters_.size()) {
+        return;
+    }
+    lanes_[1].algorithm = index;
+    rebuild();
+}
+
+void Controller::toggleCompare() {
+    compareMode_ = !compareMode_;
+    if (compareMode_ && lanes_[1].algorithm == lanes_[0].algorithm) {
+        lanes_[1].algorithm = (lanes_[0].algorithm + 1) % sorters_.size();
+    }
     rebuild();
 }
 
@@ -119,27 +180,54 @@ void Controller::newArray() {
 }
 
 void Controller::startPause() {
-    if (playback_->state() == PlaybackState::Playing) {
-        playback_->pause();
+    if (anyLaneIn(PlaybackState::Playing)) {
+        for (std::size_t i = 0; i < laneCount(); ++i) {
+            lanes_[i].playback->pause();
+        }
+    } else if (allLanesIn(PlaybackState::Finished)) {
+        for (std::size_t i = 0; i < laneCount(); ++i) {
+            lanes_[i].playback->start();
+        }
     } else {
-        playback_->start();
+        for (std::size_t i = 0; i < laneCount(); ++i) {
+            if (lanes_[i].playback->state() != PlaybackState::Finished) {
+                lanes_[i].playback->start();
+            }
+        }
     }
 }
 
-void Controller::stepForward() { playback_->stepForward(); }
+void Controller::stepForward() {
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        lanes_[i].playback->stepForward();
+    }
+}
 
-void Controller::stepBackward() { playback_->stepBackward(); }
+void Controller::stepBackward() {
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        lanes_[i].playback->stepBackward();
+    }
+}
 
-void Controller::reset() { playback_->reset(); }
+void Controller::reset() {
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        lanes_[i].playback->reset();
+    }
+}
 
 void Controller::changeSpeed(int direction) {
-    const int speed = playback_->speed();
+    const int speed = lanes_[0].playback->speed();
     const int delta = direction > 0 ? (speed < 10 ? 1 : 5) : (speed <= 10 ? 1 : 5);
-    playback_->setSpeed(speed + direction * delta);
+    const int next = speed + direction * delta;
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        lanes_[i].playback->setSpeed(next);
+    }
 }
 
 void Controller::openInput() {
-    playback_->pause();
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        lanes_[i].playback->pause();
+    }
     inputMode_ = true;
     inputText_.clear();
     inputError_.clear();
@@ -166,37 +254,48 @@ void Controller::cancelInput() {
 
 
 
+
 void Controller::rebuild() {
-    const int speed = playback_ ? playback_->speed() : PlaybackController::kDefaultSpeed;
-    playback_.reset();
+    const int speed = lanes_[0].playback ? lanes_[0].playback->speed()
+                                         : PlaybackController::kDefaultSpeed;
+    for (Lane& lane : lanes_) {
+        lane.playback.reset();
+    }
 
-    std::vector<int> work = original_;
-    const auto t0 = std::chrono::steady_clock::now();
-    sorters_[algorithm_]->sort(work, log_);
-    const auto t1 = std::chrono::steady_clock::now();
-    const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        Lane& lane = lanes_[i];
+        Sorter& sorter = *sorters_[lane.algorithm];
 
-    model_.setArray(original_);
-    playback_ = std::make_unique<PlaybackController>(log_, model_);
-    playback_->setSpeed(speed);
-    playback_->statistics().setElapsedMs(ms);
+        std::vector<int> work = original_;
+        const auto t0 = std::chrono::steady_clock::now();
+        sorter.sort(work, lane.log);
+        const auto t1 = std::chrono::steady_clock::now();
+        const double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
 
-    const Sorter& sorter = *sorters_[algorithm_];
-    descriptionLines_ = wrap(sorter.description(), kWindowWidth - 2.0f * kMargin, kFontSize);
-    const Complexity c = sorter.complexity();
-    complexityLine_ = "Сложность: лучший случай — " + c.best + ", средний — " + c.average +
-                      ", худший — " + c.worst;
+        lane.model.setArray(original_);
+        lane.playback = std::make_unique<PlaybackController>(lane.log, lane.model);
+        lane.playback->setSpeed(speed);
+        lane.playback->statistics().setElapsedMs(ms);
+
+        lane.descriptionLines = wrap(sorter.description(), kWindowWidth - 2.0f * kMargin,
+                                     kFontSize);
+        const Complexity c = sorter.complexity();
+        lane.complexityLine = "Сложность: лучший случай — " + c.best + ", средний — " +
+                              c.average + ", худший — " + c.worst;
+    }
 }
 
 void Controller::layoutButtons() {
     buttons_.clear();
+    rightButtons_.clear();
     inputButtons_.clear();
     labels_.clear();
 
     std::vector<Button>* target = &buttons_;
     float x = kMargin;
-    auto addLabel = [&](float y, const std::string& text) {
-        labels_.push_back(Label{x, y + 6.0f, text});
+    auto addLabel = [&](float y, const std::string& text,
+                        Visibility visibility = Visibility::Always) {
+        labels_.push_back(Label{x, y + 6.0f, text, visibility});
         x += visualizer_.textWidth(text, kFontSize) + kGap + 4.0f;
     };
     auto addButton = [&](float y, const std::string& label, Action action, int arg,
@@ -207,10 +306,23 @@ void Controller::layoutButtons() {
         x += w + kGap;
     };
 
-    addLabel(kRowA, "Алгоритм:");
+    addLabel(kRowA, "Алгоритм:", Visibility::SingleOnly);
+    const float algorithmX = x;
+    labels_.push_back(Label{kMargin, kRowA + 6.0f, "Слева:", Visibility::CompareOnly});
     for (std::size_t i = 0; i < sorters_.size(); ++i) {
         addButton(kRowA, sorters_[i]->name(), Action::SelectAlgorithm, static_cast<int>(i));
     }
+    x += 12.0f;
+    addButton(kRowA, "Сравнение: выкл", Action::ToggleCompare, 0);
+
+    target = &rightButtons_;
+    labels_.push_back(Label{kMargin, kRowD + 6.0f, "Справа:", Visibility::CompareOnly});
+    x = algorithmX;
+    for (std::size_t i = 0; i < sorters_.size(); ++i) {
+        addButton(kRowD, sorters_[i]->name(), Action::SelectRightAlgorithm,
+                  static_cast<int>(i));
+    }
+    target = &buttons_;
 
     x = kMargin;
     addLabel(kRowB, "Массив:");
@@ -226,7 +338,6 @@ void Controller::layoutButtons() {
     x += 48.0f;
     addButton(kRowB, "+", Action::SizeUp, 0);
 
-    // Строка 3: управление
     x = kMargin;
     addButton(kRowC, "Старт", Action::StartPause, 0, "Продолжить");
     addButton(kRowC, "Шаг назад", Action::StepBack, 0);
@@ -248,19 +359,38 @@ void Controller::layoutButtons() {
     addButton(kPanelButtonsY, "Отмена", Action::CancelInput, 0);
 }
 
-void Controller::onClick(int x, int y) {
-    const std::vector<Button>& list = inputMode_ ? inputButtons_ : buttons_;
+bool Controller::clickIn(const std::vector<Button>& list, int x, int y) {
     for (const Button& b : list) {
-        if ((inputMode_ || isEnabled(b)) && contains(b.rect, x, y)) {
+        if (isEnabled(b) && contains(b.rect, x, y)) {
             execute(b);
-            return;
+            return true;
         }
+    }
+    return false;
+}
+
+void Controller::onClick(int x, int y) {
+    if (inputMode_) {
+        clickIn(inputButtons_, x, y);
+        return;
+    }
+    if (clickIn(buttons_, x, y)) {
+        return;
+    }
+    if (compareMode_) {
+        clickIn(rightButtons_, x, y);
     }
 }
 
 void Controller::execute(const Button& button) {
     switch (button.action) {
-        case Action::SelectAlgorithm: selectAlgorithm(static_cast<std::size_t>(button.arg)); break;
+        case Action::SelectAlgorithm:
+            selectAlgorithm(static_cast<std::size_t>(button.arg));
+            break;
+        case Action::SelectRightAlgorithm:
+            selectRightAlgorithm(static_cast<std::size_t>(button.arg));
+            break;
+        case Action::ToggleCompare:   toggleCompare(); break;
         case Action::SetType:         setArrayType(static_cast<ArrayType>(button.arg)); break;
         case Action::SizeDown:        changeArraySize(-1); break;
         case Action::SizeUp:          changeArraySize(+1); break;
@@ -279,30 +409,55 @@ void Controller::execute(const Button& button) {
 
 bool Controller::isSelected(const Button& button) const {
     switch (button.action) {
-        case Action::SelectAlgorithm: return button.arg == static_cast<int>(algorithm_);
+        case Action::SelectAlgorithm:
+            return button.arg == static_cast<int>(lanes_[0].algorithm);
+        case Action::SelectRightAlgorithm:
+            return button.arg == static_cast<int>(lanes_[1].algorithm);
+        case Action::ToggleCompare:
+            return compareMode_;
         case Action::SetType:
             return !customArray_ && button.arg == static_cast<int>(arrayType_);
-        default:                      return false;
+        default:
+            return false;
     }
 }
 
 bool Controller::isEnabled(const Button& button) const {
     switch (button.action) {
-        case Action::StepBack:    return playback_->position() > 0;
-        case Action::StepForward: return playback_->position() < playback_->totalSteps();
-        default:                  return true;
+        case Action::StepBack:
+            for (std::size_t i = 0; i < laneCount(); ++i) {
+                if (lanes_[i].playback->position() > 0) {
+                    return true;
+                }
+            }
+            return false;
+        case Action::StepForward:
+            for (std::size_t i = 0; i < laneCount(); ++i) {
+                if (lanes_[i].playback->position() < lanes_[i].playback->totalSteps()) {
+                    return true;
+                }
+            }
+            return false;
+        default:
+            return true;
     }
 }
 
 std::string Controller::labelFor(const Button& button) const {
+    if (button.action == Action::ToggleCompare) {
+        return compareMode_ ? "Сравнение: вкл" : "Сравнение: выкл";
+    }
     if (button.action != Action::StartPause) {
         return button.label;
     }
-    switch (playback_->state()) {
-        case PlaybackState::Playing:  return "Пауза";
-        case PlaybackState::Paused:   return "Продолжить";
-        case PlaybackState::Finished: return "Заново";
-        case PlaybackState::Idle:     break;
+    if (anyLaneIn(PlaybackState::Playing)) {
+        return "Пауза";
+    }
+    if (allLanesIn(PlaybackState::Finished)) {
+        return "Заново";
+    }
+    if (anyLaneIn(PlaybackState::Paused)) {
+        return "Продолжить";
     }
     return "Старт";
 }
@@ -397,6 +552,7 @@ int Controller::run() {
                         case sfcompat::Key::Down:   changeSpeed(-1); break;
                         case sfcompat::Key::R:      reset(); break;
                         case sfcompat::Key::N:      newArray(); break;
+                        case sfcompat::Key::C:      toggleCompare(); break;
                         case sfcompat::Key::Num1:   selectAlgorithm(0); break;
                         case sfcompat::Key::Num2:   selectAlgorithm(1); break;
                         case sfcompat::Key::Num3:   selectAlgorithm(2); break;
@@ -418,72 +574,61 @@ int Controller::run() {
             fpsTimer = 0.0;
         }
 
-        playback_->update(std::min(dt, 0.25));
+        for (std::size_t i = 0; i < laneCount(); ++i) {
+            lanes_[i].playback->update(std::min(dt, 0.25));
+        }
         render(window, fps);
     }
     return 0;
 }
 
 void Controller::render(sf::RenderWindow& window, int fps) {
-    const PlaybackController& pb = *playback_;
     const sf::Color gray(170, 170, 180);
 
     window.clear(sf::Color(28, 28, 34));
 
     for (const Label& l : labels_) {
+        if ((l.visibility == Visibility::SingleOnly && compareMode_) ||
+            (l.visibility == Visibility::CompareOnly && !compareMode_)) {
+            continue;
+        }
         visualizer_.drawText(window, l.text, l.x, l.y, kFontSize, sf::Color(190, 190, 200));
     }
 
     const sf::Vector2i mouse = sf::Mouse::getPosition(window);
-    for (const Button& b : buttons_) {
-        const bool enabled = !inputMode_ && isEnabled(b);
-        const bool hovered = enabled && contains(b.rect, mouse.x, mouse.y);
-        visualizer_.drawButton(window, b.rect, labelFor(b), hovered, isSelected(b), enabled,
-                               kFontSize);
+    auto drawList = [&](const std::vector<Button>& list) {
+        for (const Button& b : list) {
+            const bool enabled = !inputMode_ && isEnabled(b);
+            const bool hovered = enabled && contains(b.rect, mouse.x, mouse.y);
+            visualizer_.drawButton(window, b.rect, labelFor(b), hovered, isSelected(b), enabled,
+                                   kFontSize);
+        }
+    };
+    drawList(buttons_);
+    if (compareMode_) {
+        drawList(rightButtons_);
     }
 
     visualizer_.drawText(window, std::to_string(arraySize_), sizeTextX_, kRowB + 6.0f, kFontSize);
-    visualizer_.drawText(window, std::to_string(pb.speed()) + " шаг/с", speedTextX_,
-                         kRowC + 6.0f, kFontSize);
+    visualizer_.drawText(window, std::to_string(lanes_[0].playback->speed()) + " шаг/с",
+                         speedTextX_, kRowC + 6.0f, kFontSize);
     visualizer_.drawText(window, "FPS: " + std::to_string(fps), kWindowWidth - 100.0f,
                          kRowA + 6.0f, 14, gray);
 
-    visualizer_.draw(window, model_, pb.lastStep(), kBarsRegion);
-
-    float y = 534.0f;
-    visualizer_.drawText(window, sorters_[algorithm_]->name(), kMargin, y, 17,
-                         sf::Color(120, 170, 240));
-    y += 26.0f;
-    for (const std::string& line : descriptionLines_) {
-        visualizer_.drawText(window, line, kMargin, y, kFontSize);
-        y += 20.0f;
+    for (std::size_t i = 0; i < laneCount(); ++i) {
+        visualizer_.draw(window, lanes_[i].model, lanes_[i].playback->lastStep(), barsRegion(i));
     }
-    visualizer_.drawText(window, complexityLine_, kMargin, y + 4.0f, kFontSize, gray);
-    y += 28.0f;
 
-    visualizer_.drawText(
-        window,
-        "Шаг: " + std::to_string(pb.position()) + " / " + std::to_string(pb.totalSteps()) +
-            "    Сравнений: " + std::to_string(pb.statistics().comparisons()) +
-            "    Перестановок: " + std::to_string(pb.statistics().swaps()) +
-            "    Время алгоритма: " + formatMs(pb.statistics().elapsedMs()) + " мс" +
-            "    Состояние: " + stateName(pb.state()),
-        kMargin, y, kFontSize);
-    y += 24.0f;
-
-    if (pb.state() == PlaybackState::Finished) {
-        visualizer_.drawText(
-            window,
-            "Сортировка завершена: сравнений " + std::to_string(pb.statistics().comparisons()) +
-                ", перестановок " + std::to_string(pb.statistics().swaps()) + ", время " +
-                formatMs(pb.statistics().elapsedMs()) + " мс",
-            kMargin, y, kFontSize, sf::Color(110, 210, 130));
+    if (compareMode_) {
+        drawCompareInfo(window);
+    } else {
+        drawSingleInfo(window);
     }
 
     visualizer_.drawText(window,
                          "Пробел — старт/пауза   ←/→ — шаг   ↑/↓ — скорость   R — сброс   "
-                         "N — новый массив   1/2/3 — алгоритм   Esc — выход",
-                         kMargin, 686.0f, 13, sf::Color(130, 130, 140));
+                         "N — новый массив   1/2/3 — алгоритм   C — сравнение   Esc — выход",
+                         kMargin, compareMode_ ? 692.0f : 686.0f, 13, sf::Color(130, 130, 140));
 
     if (inputMode_) {
         visualizer_.drawBox(window, kPanelRegion, sf::Color(40, 42, 56));
@@ -517,6 +662,109 @@ void Controller::render(sf::RenderWindow& window, int fps) {
     }
 
     window.display();
+}
+
+void Controller::drawSingleInfo(sf::RenderWindow& window) {
+    const Lane& lane = lanes_[0];
+    const PlaybackController& pb = *lane.playback;
+    const sf::Color gray(170, 170, 180);
+
+    float y = 534.0f;
+    visualizer_.drawText(window, sorters_[lane.algorithm]->name(), kMargin, y, 17,
+                         sf::Color(120, 170, 240));
+    y += 26.0f;
+    for (const std::string& line : lane.descriptionLines) {
+        visualizer_.drawText(window, line, kMargin, y, kFontSize);
+        y += 20.0f;
+    }
+    visualizer_.drawText(window, lane.complexityLine, kMargin, y + 4.0f, kFontSize, gray);
+    y += 28.0f;
+
+    visualizer_.drawText(
+        window,
+        "Шаг: " + std::to_string(pb.position()) + " / " + std::to_string(pb.totalSteps()) +
+            "    Сравнений: " + std::to_string(pb.statistics().comparisons()) +
+            "    Перестановок: " + std::to_string(pb.statistics().swaps()) +
+            "    Время алгоритма: " + formatMs(pb.statistics().elapsedMs()) + " мс" +
+            "    Состояние: " + stateName(pb.state()),
+        kMargin, y, kFontSize);
+    y += 24.0f;
+
+    if (pb.state() == PlaybackState::Finished) {
+        visualizer_.drawText(
+            window,
+            "Сортировка завершена: сравнений " + std::to_string(pb.statistics().comparisons()) +
+                ", перестановок " + std::to_string(pb.statistics().swaps()) + ", время " +
+                formatMs(pb.statistics().elapsedMs()) + " мс",
+            kMargin, y, kFontSize, sf::Color(110, 210, 130));
+    }
+}
+
+void Controller::drawCompareInfo(sf::RenderWindow& window) {
+    for (std::size_t i = 0; i < 2; ++i) {
+        const Lane& lane = lanes_[i];
+        const PlaybackController& pb = *lane.playback;
+        const float x = barsRegion(i).x;
+
+        visualizer_.drawText(window, sorters_[lane.algorithm]->name(), x, 530.0f, 17,
+                             sf::Color(120, 170, 240));
+        visualizer_.drawText(window,
+                             "Шаг: " + std::to_string(pb.position()) + " / " +
+                                 std::to_string(pb.totalSteps()) +
+                                 "    Состояние: " + stateName(pb.state()),
+                             x, 554.0f, kFontSize);
+        visualizer_.drawText(window,
+                             "Сравнений: " + std::to_string(pb.statistics().comparisons()) +
+                                 "  Перестановок: " + std::to_string(pb.statistics().swaps()) +
+                                 "  Время: " + formatMs(pb.statistics().elapsedMs()) + " мс",
+                             x, 576.0f, kFontSize);
+    }
+
+    if (allLanesIn(PlaybackState::Finished)) {
+        drawCompareTable(window);
+    }
+}
+
+void Controller::drawCompareTable(sf::RenderWindow& window) {
+    const Statistics& a = lanes_[0].playback->statistics();
+    const Statistics& b = lanes_[1].playback->statistics();
+
+    const float x0 = kMargin;
+    const float x1 = 230.0f;
+    const float x2 = 560.0f;
+    const float x3 = 900.0f;
+    const float y0 = 602.0f;
+    const sf::Color accent(120, 170, 240);
+    const sf::Color good(110, 210, 130);
+
+    visualizer_.drawBox(window, Region{kMargin, y0, kWindowWidth - 2.0f * kMargin, 22.0f},
+                        sf::Color(40, 42, 56));
+    visualizer_.drawText(window, "Показатель", x0 + 6.0f, y0 + 2.0f, kFontSize, accent);
+    visualizer_.drawText(window, sorters_[lanes_[0].algorithm]->name(), x1, y0 + 2.0f, kFontSize,
+                         accent);
+    visualizer_.drawText(window, sorters_[lanes_[1].algorithm]->name(), x2, y0 + 2.0f, kFontSize,
+                         accent);
+    visualizer_.drawText(window, "Меньше у", x3, y0 + 2.0f, kFontSize, accent);
+
+    auto row = [&](int index, const std::string& title, const std::string& left,
+                   const std::string& right, int better) {
+        const float y = y0 + 26.0f + 22.0f * static_cast<float>(index);
+        visualizer_.drawText(window, title, x0 + 6.0f, y, kFontSize);
+        visualizer_.drawText(window, left, x1, y, kFontSize,
+                             better < 0 ? good : sf::Color::White);
+        visualizer_.drawText(window, right, x2, y, kFontSize,
+                             better > 0 ? good : sf::Color::White);
+        visualizer_.drawText(window, better < 0 ? "слева" : (better > 0 ? "справа" : "поровну"),
+                             x3, y, kFontSize);
+    };
+
+    row(0, "Сравнения", std::to_string(a.comparisons()), std::to_string(b.comparisons()),
+        compareValues(static_cast<double>(a.comparisons()),
+                      static_cast<double>(b.comparisons()), 0.5));
+    row(1, "Перестановки", std::to_string(a.swaps()), std::to_string(b.swaps()),
+        compareValues(static_cast<double>(a.swaps()), static_cast<double>(b.swaps()), 0.5));
+    row(2, "Время, мс", formatMs(a.elapsedMs()), formatMs(b.elapsedMs()),
+        compareValues(a.elapsedMs(), b.elapsedMs(), 0.0005));
 }
 
 }  // namespace sortviz

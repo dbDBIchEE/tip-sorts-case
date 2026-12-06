@@ -53,7 +53,7 @@ inline std::string clipboardText() {
 }
 
 
-enum class Key { Space, Left, Right, Up, Down, R, N, V, Num1, Num2, Num3, Escape, Other };
+enum class Key { Space, Left, Right, Up, Down, R, N, V, C, Num1, Num2, Num3, Escape, Other };
 
 struct AppEvent {
     enum class Type { Closed, KeyPressed, MouseClicked, TextEntered };
@@ -76,6 +76,7 @@ inline Key mapKey(sf::Keyboard::Key code) {
         case K::R:      return Key::R;
         case K::N:      return Key::N;
         case K::V:      return Key::V;
+        case K::C:      return Key::C;
         case K::Num1:   return Key::Num1;
         case K::Num2:   return Key::Num2;
         case K::Num3:   return Key::Num3;

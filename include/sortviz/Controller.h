@@ -2,6 +2,7 @@
 
 #include <SFML/Graphics.hpp>
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <string>
@@ -22,8 +23,9 @@ public:
 
     int run();
 
-    // Команды пользователя
     void selectAlgorithm(std::size_t index);
+    void selectRightAlgorithm(std::size_t index);
+    void toggleCompare();
     void setArrayType(ArrayType type);
     void changeArraySize(int direction);
     void newArray();
@@ -33,17 +35,18 @@ public:
     void reset();
     void changeSpeed(int direction);
 
-    // Ручной ввод массива
     void openInput();
     void applyInput();
     void cancelInput();
 
 private:
     enum class Action {
-        SelectAlgorithm, SetType, SizeDown, SizeUp, StartPause,
-        StepBack, StepForward, Reset, NewArray, OpenInput, SpeedDown, SpeedUp,
+        SelectAlgorithm, SelectRightAlgorithm, ToggleCompare, SetType, SizeDown, SizeUp,
+        StartPause, StepBack, StepForward, Reset, NewArray, OpenInput, SpeedDown, SpeedUp,
         ApplyInput, CancelInput
     };
+
+    enum class Visibility { Always, SingleOnly, CompareOnly };
 
     struct Button {
         Region rect;
@@ -56,11 +59,22 @@ private:
         float x;
         float y;
         std::string text;
+        Visibility visibility;
+    };
+
+    struct Lane {
+        std::size_t algorithm = 0;
+        StepLog log;
+        ArrayModel model;
+        std::unique_ptr<PlaybackController> playback;
+        std::vector<std::string> descriptionLines;
+        std::string complexityLine;
     };
 
     void rebuild();
     void layoutButtons();
     void onClick(int x, int y);
+    bool clickIn(const std::vector<Button>& list, int x, int y);
     void execute(const Button& button);
     bool isSelected(const Button& button) const;
     bool isEnabled(const Button& button) const;
@@ -68,28 +82,34 @@ private:
     std::vector<std::string> wrap(const std::string& text, float maxWidth, unsigned size) const;
     void handleText(unsigned code);
     void pasteText();
+
+    std::size_t laneCount() const;
+    Region barsRegion(std::size_t lane) const;
+    bool anyLaneIn(PlaybackState state) const;
+    bool allLanesIn(PlaybackState state) const;
+
     void render(sf::RenderWindow& window, int fps);
+    void drawSingleInfo(sf::RenderWindow& window);
+    void drawCompareInfo(sf::RenderWindow& window);
+    void drawCompareTable(sf::RenderWindow& window);
 
     Visualizer visualizer_;
     ArrayGenerator generator_;
     std::vector<std::unique_ptr<Sorter>> sorters_;
-    std::size_t algorithm_ = 0;
     ArrayType arrayType_ = ArrayType::Random;
     std::size_t arraySize_ = 50;
-    bool customArray_ = false;  // массив введён вручную
+    bool customArray_ = false;
+    bool compareMode_ = false;
 
     std::vector<int> original_;
-    StepLog log_;
-    ArrayModel model_;
-    std::unique_ptr<PlaybackController> playback_;
+    std::array<Lane, 2> lanes_;
 
     std::vector<Button> buttons_;
+    std::vector<Button> rightButtons_;
     std::vector<Button> inputButtons_;
     std::vector<Label> labels_;
     float sizeTextX_ = 0.0f;
     float speedTextX_ = 0.0f;
-    std::vector<std::string> descriptionLines_;
-    std::string complexityLine_;
 
     bool inputMode_ = false;
     std::string inputText_;
