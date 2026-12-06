@@ -26,6 +26,7 @@ public:
     void selectAlgorithm(std::size_t index);
     void selectRightAlgorithm(std::size_t index);
     void toggleCompare();
+    void toggleLarge();
     void setArrayType(ArrayType type);
     void changeArraySize(int direction);
     void newArray();
@@ -41,9 +42,9 @@ public:
 
 private:
     enum class Action {
-        SelectAlgorithm, SelectRightAlgorithm, ToggleCompare, SetType, SizeDown, SizeUp,
-        StartPause, StepBack, StepForward, Reset, NewArray, OpenInput, SpeedDown, SpeedUp,
-        ApplyInput, CancelInput
+        SelectAlgorithm, SelectRightAlgorithm, ToggleCompare, ToggleLarge, SetType, SizeDown,
+        SizeUp, StartPause, StepBack, StepForward, Reset, NewArray, OpenInput, SpeedDown,
+        SpeedUp, ApplyInput, CancelInput
     };
 
     enum class Visibility { Always, SingleOnly, CompareOnly };
@@ -100,6 +101,8 @@ private:
     std::size_t arraySize_ = 50;
     bool customArray_ = false;
     bool compareMode_ = false;
+    bool large_ = false;
+    bool windowDirty_ = false;
 
     std::vector<int> original_;
     std::array<Lane, 2> lanes_;

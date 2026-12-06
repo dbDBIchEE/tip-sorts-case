@@ -52,8 +52,19 @@ inline std::string clipboardText() {
     return sf::Clipboard::getString().toAnsiString();
 }
 
+inline void desktopSize(unsigned& width, unsigned& height) {
+    const sf::VideoMode mode = sf::VideoMode::getDesktopMode();
+#if SFML_VERSION_MAJOR >= 3
+    width = mode.size.x;
+    height = mode.size.y;
+#else
+    width = mode.width;
+    height = mode.height;
+#endif
+}
 
-enum class Key { Space, Left, Right, Up, Down, R, N, V, C, Num1, Num2, Num3, Escape, Other };
+
+enum class Key { Space, Left, Right, Up, Down, R, N, V, C, L, Num1, Num2, Num3, Escape, Other };
 
 struct AppEvent {
     enum class Type { Closed, KeyPressed, MouseClicked, TextEntered };
@@ -77,6 +88,7 @@ inline Key mapKey(sf::Keyboard::Key code) {
         case K::N:      return Key::N;
         case K::V:      return Key::V;
         case K::C:      return Key::C;
+        case K::L:      return Key::L;
         case K::Num1:   return Key::Num1;
         case K::Num2:   return Key::Num2;
         case K::Num3:   return Key::Num3;

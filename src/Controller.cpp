@@ -83,6 +83,15 @@ std::string sanitize(const std::string& s) {
     return out;
 }
 
+float largeScale() {
+    unsigned width = 0;
+    unsigned height = 0;
+    sfcompat::desktopSize(width, height);
+    const float byHeight = 0.88f * static_cast<float>(height) / static_cast<float>(kWindowHeight);
+    const float byWidth = 0.95f * static_cast<float>(width) / static_cast<float>(kWindowWidth);
+    return std::clamp(std::min(byHeight, byWidth), 1.0f, 1.6f);
+}
+
 }  // namespace
 
 Controller::Controller() : generator_(std::random_device{}()) {
@@ -104,8 +113,6 @@ Controller::Controller() : generator_(std::random_device{}()) {
     layoutButtons();
     newArray();
 }
-
-
 
 std::size_t Controller::laneCount() const { return compareMode_ ? 2 : 1; }
 
@@ -134,8 +141,6 @@ bool Controller::allLanesIn(PlaybackState state) const {
     return true;
 }
 
-
-
 void Controller::selectAlgorithm(std::size_t index) {
     if (index >= sorters_.size()) {
         return;
@@ -158,6 +163,13 @@ void Controller::toggleCompare() {
         lanes_[1].algorithm = (lanes_[0].algorithm + 1) % sorters_.size();
     }
     rebuild();
+}
+
+void Controller::toggleLarge() {
+    large_ = !large_;
+    visualizer_.setLarge(large_, large_ ? largeScale() : 1.0f);
+    layoutButtons();
+    windowDirty_ = true;
 }
 
 void Controller::setArrayType(ArrayType type) {
@@ -252,9 +264,6 @@ void Controller::cancelInput() {
     inputError_.clear();
 }
 
-
-
-
 void Controller::rebuild() {
     const int speed = lanes_[0].playback ? lanes_[0].playback->speed()
                                          : PlaybackController::kDefaultSpeed;
@@ -314,6 +323,7 @@ void Controller::layoutButtons() {
     }
     x += 12.0f;
     addButton(kRowA, "Сравнение: выкл", Action::ToggleCompare, 0);
+    addButton(kRowA, "Крупный режим", Action::ToggleLarge, 0);
 
     target = &rightButtons_;
     labels_.push_back(Label{kMargin, kRowD + 6.0f, "Справа:", Visibility::CompareOnly});
@@ -352,7 +362,6 @@ void Controller::layoutButtons() {
     x += 96.0f;
     addButton(kRowC, "+", Action::SpeedUp, 0);
 
-    // Кнопки панели ввода
     target = &inputButtons_;
     x = kPanelRegion.x + 16.0f;
     addButton(kPanelButtonsY, "Применить", Action::ApplyInput, 0);
@@ -391,6 +400,7 @@ void Controller::execute(const Button& button) {
             selectRightAlgorithm(static_cast<std::size_t>(button.arg));
             break;
         case Action::ToggleCompare:   toggleCompare(); break;
+        case Action::ToggleLarge:     toggleLarge(); break;
         case Action::SetType:         setArrayType(static_cast<ArrayType>(button.arg)); break;
         case Action::SizeDown:        changeArraySize(-1); break;
         case Action::SizeUp:          changeArraySize(+1); break;
@@ -415,6 +425,8 @@ bool Controller::isSelected(const Button& button) const {
             return button.arg == static_cast<int>(lanes_[1].algorithm);
         case Action::ToggleCompare:
             return compareMode_;
+        case Action::ToggleLarge:
+            return large_;
         case Action::SetType:
             return !customArray_ && button.arg == static_cast<int>(arrayType_);
         default:
@@ -511,11 +523,17 @@ void Controller::pasteText() {
     inputError_.clear();
 }
 
-
 int Controller::run() {
+    const std::string title = "Визуализатор алгоритмов сортировки";
+    auto openWindow = [&](sf::RenderWindow& target) {
+        const float scale = visualizer_.scale();
+        sfcompat::createWindow(target,
+                               static_cast<unsigned>(std::lround(kWindowWidth * scale)),
+                               static_cast<unsigned>(std::lround(kWindowHeight * scale)), title);
+    };
+
     sf::RenderWindow window;
-    sfcompat::createWindow(window, kWindowWidth, kWindowHeight,
-                           "Визуализатор алгоритмов сортировки");
+    openWindow(window);
 
     sf::Clock clock;
     double fpsTimer = 0.0;
@@ -529,9 +547,12 @@ int Controller::run() {
                 case sfcompat::AppEvent::Type::Closed:
                     window.close();
                     break;
-                case sfcompat::AppEvent::Type::MouseClicked:
-                    onClick(event.x, event.y);
+                case sfcompat::AppEvent::Type::MouseClicked: {
+                    const float scale = visualizer_.scale();
+                    onClick(static_cast<int>(static_cast<float>(event.x) / scale),
+                            static_cast<int>(static_cast<float>(event.y) / scale));
                     break;
+                }
                 case sfcompat::AppEvent::Type::TextEntered:
                     handleText(event.text);
                     break;
@@ -553,6 +574,7 @@ int Controller::run() {
                         case sfcompat::Key::R:      reset(); break;
                         case sfcompat::Key::N:      newArray(); break;
                         case sfcompat::Key::C:      toggleCompare(); break;
+                        case sfcompat::Key::L:      toggleLarge(); break;
                         case sfcompat::Key::Num1:   selectAlgorithm(0); break;
                         case sfcompat::Key::Num2:   selectAlgorithm(1); break;
                         case sfcompat::Key::Num3:   selectAlgorithm(2); break;
@@ -562,6 +584,12 @@ int Controller::run() {
                     }
                     break;
             }
+        }
+
+        if (windowDirty_) {
+            windowDirty_ = false;
+            openWindow(window);
+            clock.restart();
         }
 
         const double dt = clock.restart().asSeconds();
@@ -583,23 +611,26 @@ int Controller::run() {
 }
 
 void Controller::render(sf::RenderWindow& window, int fps) {
-    const sf::Color gray(170, 170, 180);
+    const Palette& p = visualizer_.palette();
+    const float scale = visualizer_.scale();
+    const sf::Vector2i pixel = sf::Mouse::getPosition(window);
+    const int mouseX = static_cast<int>(static_cast<float>(pixel.x) / scale);
+    const int mouseY = static_cast<int>(static_cast<float>(pixel.y) / scale);
 
-    window.clear(sf::Color(28, 28, 34));
+    window.clear(p.background);
 
     for (const Label& l : labels_) {
         if ((l.visibility == Visibility::SingleOnly && compareMode_) ||
             (l.visibility == Visibility::CompareOnly && !compareMode_)) {
             continue;
         }
-        visualizer_.drawText(window, l.text, l.x, l.y, kFontSize, sf::Color(190, 190, 200));
+        visualizer_.drawText(window, l.text, l.x, l.y, kFontSize, p.text);
     }
 
-    const sf::Vector2i mouse = sf::Mouse::getPosition(window);
     auto drawList = [&](const std::vector<Button>& list) {
         for (const Button& b : list) {
             const bool enabled = !inputMode_ && isEnabled(b);
-            const bool hovered = enabled && contains(b.rect, mouse.x, mouse.y);
+            const bool hovered = enabled && contains(b.rect, mouseX, mouseY);
             visualizer_.drawButton(window, b.rect, labelFor(b), hovered, isSelected(b), enabled,
                                    kFontSize);
         }
@@ -609,11 +640,10 @@ void Controller::render(sf::RenderWindow& window, int fps) {
         drawList(rightButtons_);
     }
 
-    visualizer_.drawText(window, std::to_string(arraySize_), sizeTextX_, kRowB + 6.0f, kFontSize);
+    visualizer_.drawText(window, std::to_string(arraySize_), sizeTextX_, kRowB + 6.0f, kFontSize,
+                         p.text);
     visualizer_.drawText(window, std::to_string(lanes_[0].playback->speed()) + " шаг/с",
-                         speedTextX_, kRowC + 6.0f, kFontSize);
-    visualizer_.drawText(window, "FPS: " + std::to_string(fps), kWindowWidth - 100.0f,
-                         kRowA + 6.0f, 14, gray);
+                         speedTextX_, kRowC + 6.0f, kFontSize, p.text);
 
     for (std::size_t i = 0; i < laneCount(); ++i) {
         visualizer_.draw(window, lanes_[i].model, lanes_[i].playback->lastStep(), barsRegion(i));
@@ -625,59 +655,61 @@ void Controller::render(sf::RenderWindow& window, int fps) {
         drawSingleInfo(window);
     }
 
+    const float hintY = compareMode_ ? 692.0f : 686.0f;
     visualizer_.drawText(window,
                          "Пробел — старт/пауза   ←/→ — шаг   ↑/↓ — скорость   R — сброс   "
-                         "N — новый массив   1/2/3 — алгоритм   C — сравнение   Esc — выход",
-                         kMargin, compareMode_ ? 692.0f : 686.0f, 13, sf::Color(130, 130, 140));
+                         "N — новый массив   1/2/3 — алгоритм   C — сравнение   L — крупный   "
+                         "Esc — выход",
+                         kMargin, hintY, 13, p.textMuted);
+    visualizer_.drawText(window, "FPS: " + std::to_string(fps), kWindowWidth - 80.0f, hintY, 13,
+                         p.textMuted);
 
     if (inputMode_) {
-        visualizer_.drawBox(window, kPanelRegion, sf::Color(40, 42, 56));
+        visualizer_.drawBox(window, kPanelRegion, p.panel);
         visualizer_.drawText(
             window,
             "Ввод массива: от 5 до 200 целых чисел от 1 до 1000 через пробел или запятую",
-            kPanelRegion.x + 16.0f, kPanelRegion.y + 12.0f, 16);
+            kPanelRegion.x + 16.0f, kPanelRegion.y + 12.0f, 16, p.text);
 
-        visualizer_.drawBox(window, kFieldRegion, sf::Color(20, 20, 26));
+        visualizer_.drawBox(window, kFieldRegion, p.field);
         std::string shown = inputText_;
         if (shown.size() > 100) {
             shown = "…" + shown.substr(shown.size() - 100);
         }
         const bool caret = (static_cast<int>(uiTime_ * 2.0) % 2) == 0;
         visualizer_.drawText(window, shown + (caret ? "|" : ""), kFieldRegion.x + 8.0f,
-                             kFieldRegion.y + 8.0f, kFontSize);
+                             kFieldRegion.y + 8.0f, kFontSize, p.text);
 
         if (!inputError_.empty()) {
             visualizer_.drawText(window, inputError_, kFieldRegion.x, kFieldRegion.y + 46.0f,
-                                 kFontSize, sf::Color(240, 100, 100));
+                                 kFontSize, p.error);
         }
 
         for (const Button& b : inputButtons_) {
-            const bool hovered = contains(b.rect, mouse.x, mouse.y);
+            const bool hovered = contains(b.rect, mouseX, mouseY);
             visualizer_.drawButton(window, b.rect, b.label, hovered, false, true, kFontSize);
         }
         visualizer_.drawText(window,
                              "Enter — применить, Esc — отмена, Ctrl+V — вставить из буфера обмена",
-                             kPanelRegion.x + 16.0f, kPanelRegion.y + 160.0f, 13,
-                             sf::Color(130, 130, 140));
+                             kPanelRegion.x + 16.0f, kPanelRegion.y + 160.0f, 13, p.textMuted);
     }
 
     window.display();
 }
 
 void Controller::drawSingleInfo(sf::RenderWindow& window) {
+    const Palette& p = visualizer_.palette();
     const Lane& lane = lanes_[0];
     const PlaybackController& pb = *lane.playback;
-    const sf::Color gray(170, 170, 180);
 
     float y = 534.0f;
-    visualizer_.drawText(window, sorters_[lane.algorithm]->name(), kMargin, y, 17,
-                         sf::Color(120, 170, 240));
+    visualizer_.drawText(window, sorters_[lane.algorithm]->name(), kMargin, y, 17, p.accent);
     y += 26.0f;
     for (const std::string& line : lane.descriptionLines) {
-        visualizer_.drawText(window, line, kMargin, y, kFontSize);
+        visualizer_.drawText(window, line, kMargin, y, kFontSize, p.text);
         y += 20.0f;
     }
-    visualizer_.drawText(window, lane.complexityLine, kMargin, y + 4.0f, kFontSize, gray);
+    visualizer_.drawText(window, lane.complexityLine, kMargin, y + 4.0f, kFontSize, p.textMuted);
     y += 28.0f;
 
     visualizer_.drawText(
@@ -687,7 +719,7 @@ void Controller::drawSingleInfo(sf::RenderWindow& window) {
             "    Перестановок: " + std::to_string(pb.statistics().swaps()) +
             "    Время алгоритма: " + formatMs(pb.statistics().elapsedMs()) + " мс" +
             "    Состояние: " + stateName(pb.state()),
-        kMargin, y, kFontSize);
+        kMargin, y, kFontSize, p.text);
     y += 24.0f;
 
     if (pb.state() == PlaybackState::Finished) {
@@ -696,28 +728,28 @@ void Controller::drawSingleInfo(sf::RenderWindow& window) {
             "Сортировка завершена: сравнений " + std::to_string(pb.statistics().comparisons()) +
                 ", перестановок " + std::to_string(pb.statistics().swaps()) + ", время " +
                 formatMs(pb.statistics().elapsedMs()) + " мс",
-            kMargin, y, kFontSize, sf::Color(110, 210, 130));
+            kMargin, y, kFontSize, p.good);
     }
 }
 
 void Controller::drawCompareInfo(sf::RenderWindow& window) {
+    const Palette& p = visualizer_.palette();
     for (std::size_t i = 0; i < 2; ++i) {
         const Lane& lane = lanes_[i];
         const PlaybackController& pb = *lane.playback;
         const float x = barsRegion(i).x;
 
-        visualizer_.drawText(window, sorters_[lane.algorithm]->name(), x, 530.0f, 17,
-                             sf::Color(120, 170, 240));
+        visualizer_.drawText(window, sorters_[lane.algorithm]->name(), x, 530.0f, 17, p.accent);
         visualizer_.drawText(window,
                              "Шаг: " + std::to_string(pb.position()) + " / " +
                                  std::to_string(pb.totalSteps()) +
                                  "    Состояние: " + stateName(pb.state()),
-                             x, 554.0f, kFontSize);
+                             x, 554.0f, kFontSize, p.text);
         visualizer_.drawText(window,
                              "Сравнений: " + std::to_string(pb.statistics().comparisons()) +
                                  "  Перестановок: " + std::to_string(pb.statistics().swaps()) +
                                  "  Время: " + formatMs(pb.statistics().elapsedMs()) + " мс",
-                             x, 576.0f, kFontSize);
+                             x, 576.0f, kFontSize, p.text);
     }
 
     if (allLanesIn(PlaybackState::Finished)) {
@@ -726,6 +758,7 @@ void Controller::drawCompareInfo(sf::RenderWindow& window) {
 }
 
 void Controller::drawCompareTable(sf::RenderWindow& window) {
+    const Palette& p = visualizer_.palette();
     const Statistics& a = lanes_[0].playback->statistics();
     const Statistics& b = lanes_[1].playback->statistics();
 
@@ -734,28 +767,24 @@ void Controller::drawCompareTable(sf::RenderWindow& window) {
     const float x2 = 560.0f;
     const float x3 = 900.0f;
     const float y0 = 602.0f;
-    const sf::Color accent(120, 170, 240);
-    const sf::Color good(110, 210, 130);
 
     visualizer_.drawBox(window, Region{kMargin, y0, kWindowWidth - 2.0f * kMargin, 22.0f},
-                        sf::Color(40, 42, 56));
-    visualizer_.drawText(window, "Показатель", x0 + 6.0f, y0 + 2.0f, kFontSize, accent);
+                        p.panel);
+    visualizer_.drawText(window, "Показатель", x0 + 6.0f, y0 + 2.0f, kFontSize, p.accent);
     visualizer_.drawText(window, sorters_[lanes_[0].algorithm]->name(), x1, y0 + 2.0f, kFontSize,
-                         accent);
+                         p.accent);
     visualizer_.drawText(window, sorters_[lanes_[1].algorithm]->name(), x2, y0 + 2.0f, kFontSize,
-                         accent);
-    visualizer_.drawText(window, "Меньше у", x3, y0 + 2.0f, kFontSize, accent);
+                         p.accent);
+    visualizer_.drawText(window, "Меньше у", x3, y0 + 2.0f, kFontSize, p.accent);
 
     auto row = [&](int index, const std::string& title, const std::string& left,
                    const std::string& right, int better) {
         const float y = y0 + 26.0f + 22.0f * static_cast<float>(index);
-        visualizer_.drawText(window, title, x0 + 6.0f, y, kFontSize);
-        visualizer_.drawText(window, left, x1, y, kFontSize,
-                             better < 0 ? good : sf::Color::White);
-        visualizer_.drawText(window, right, x2, y, kFontSize,
-                             better > 0 ? good : sf::Color::White);
+        visualizer_.drawText(window, title, x0 + 6.0f, y, kFontSize, p.text);
+        visualizer_.drawText(window, left, x1, y, kFontSize, better < 0 ? p.good : p.text);
+        visualizer_.drawText(window, right, x2, y, kFontSize, better > 0 ? p.good : p.text);
         visualizer_.drawText(window, better < 0 ? "слева" : (better > 0 ? "справа" : "поровну"),
-                             x3, y, kFontSize);
+                             x3, y, kFontSize, p.text);
     };
 
     row(0, "Сравнения", std::to_string(a.comparisons()), std::to_string(b.comparisons()),
